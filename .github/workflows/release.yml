@@ -323,10 +323,34 @@ jobs:
           path: artifacts
       - name: Show artifacts
         run: find artifacts -type f || true
+      - name: Generate SHA256SUMS.txt
+        run: |
+          # Publish verifiable hashes with every release: unsigned crypto binaries
+          # get flagged by antivirus ML heuristics, and the published hashes let
+          # users tell a false positive from a tampered download
+          # (sha256sum -c --ignore-missing SHA256SUMS.txt).
+          mkdir -p dist
+          find artifacts -type f \( -name '*.tar.gz' -o -name '*.zip' \) -exec mv -t dist {} +
+          cd dist
+          # [ -f ] || continue (not &&): an unmatched glob must not fail the step
+          # under bash -e — windows-amd64 is continue-on-error, so its zip can be
+          # legitimately absent.
+          for f in *.tar.gz *.zip; do
+            [ -f "$f" ] || continue
+            sha256sum "$f"
+          done > SHA256SUMS.txt
+          # Also hash the executables inside the Windows zip: antivirus quarantines
+          # the extracted .exe, so users need per-file hashes to verify it.
+          if [ -f VIPSTARCOIN-windows-amd64.zip ]; then
+            unzip -q VIPSTARCOIN-windows-amd64.zip -d wintmp
+            (cd wintmp && sha256sum VIPSTARCOIN-windows-amd64/*.exe) >> SHA256SUMS.txt
+            rm -rf wintmp
+          fi
+          cat SHA256SUMS.txt
       - name: Publish
         uses: softprops/action-gh-release@v2
         with:
           name: VIPSTARCOIN ${{ github.ref_name }}
           generate_release_notes: true
           fail_on_unmatched_files: false
-          files: artifacts/**/*
+          files: dist/*
